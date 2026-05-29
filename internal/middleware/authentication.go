@@ -1,0 +1,68 @@
+package middleware
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+
+	m "acad.learn2earn.ng/git/dositadi/ascii-art-web-stylize/pkg/models"
+	h "acad.learn2earn.ng/git/dositadi/ascii-art-web-stylize/pkg/utils"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+func AuthenticateUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Step one: get the jwtToken from the authorization header and check if its empty
+		jwtToken := GetToken(r)
+
+		if jwtToken == "" {
+			http.Redirect(w, r, h.SESSION_EXPIRED_ROUTE, http.StatusSeeOther)
+			return
+		}
+
+		// Step two: Declare the claims variable to hold user details
+		var activeUser m.ActiveUser
+
+		// Step three: parse the trimmed token with the claims variable and the function to fetch the secret key from the terminal
+		token, err := jwt.ParseWithClaims(jwtToken, &activeUser, func(t *jwt.Token) (any, error) {
+			if t.Method != jwt.SigningMethodHS256 {
+				return nil, errors.New("Signing method mismatch!")
+			}
+			secretKey := os.Getenv("ASCII_JWT_SECRET_KEY")
+			return []byte(secretKey), nil
+		})
+		if err != nil {
+			http.Redirect(w, r, h.SESSION_EXPIRED_ROUTE, http.StatusSeeOther)
+			return
+		}
+
+		// Step four: Check the type of the recieved claims and also ensure that the claims is valid
+		if _, ok := token.Claims.(*m.ActiveUser); !ok && !token.Valid {
+			http.Redirect(w, r, h.SESSION_EXPIRED_ROUTE, http.StatusSeeOther)
+			return
+		}
+
+		// Step five: create a context with value to pass the user_id forward to the next server
+		ctx := context.WithValue(r.Context(), "user_id", activeUser.Id)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func GetToken(r *http.Request) string {
+	jwtToken := r.Header.Get("Authorization")
+
+	if jwtToken != "" {
+		token := strings.TrimPrefix(jwtToken, "Bearer ")
+		if token != jwtToken {
+			return token
+		}
+	}
+
+	cookie, err := r.Cookie("access_token")
+	if err == nil {
+		return cookie.Value
+	}
+	return ""
+}
